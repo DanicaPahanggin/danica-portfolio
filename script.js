@@ -93,6 +93,29 @@ function updateNav(target){
   link.classList.toggle('active',link.dataset.preview===target||(target==='projects'&&link.dataset.preview==='work'));
  });
 }
+const navSections=[
+ ['home',document.querySelector('#home .hero')],
+ ['work',document.getElementById('work')],
+ ['skills',document.getElementById('skills')],
+ ['about',document.getElementById('about')],
+ ['contact',document.getElementById('contact')]
+].filter(([,section])=>section);
+let navFrame=0;
+function syncNavWithScroll(){
+ if(navFrame)return;
+ navFrame=requestAnimationFrame(()=>{
+  navFrame=0;
+  if(document.querySelector('#home').hidden)return;
+  const marker=window.innerHeight*.45;
+  let active='home';
+  navSections.forEach(([target,section])=>{
+   if(section.getBoundingClientRect().top<=marker)active=target;
+  });
+  updateNav(active);
+ });
+}
+addEventListener('scroll',syncNavWithScroll,{passive:true});
+addEventListener('resize',syncNavWithScroll,{passive:true});
 
 const menuButton=document.querySelector('.menu-button');
 const mobileMenu=document.querySelector('#mobile-menu');
@@ -235,7 +258,6 @@ function initCursor(){
 function initPortrait(){
  const canvas=document.querySelector('#portrait-canvas');
  if(!canvas)return;
- let hasRevealed=false;
  let ctx;
  try{ctx=canvas.getContext('2d',{alpha:true})}catch(error){document.documentElement.classList.add('canvas-unavailable');return}
  if(!ctx){document.documentElement.classList.add('canvas-unavailable');return}
@@ -245,11 +267,13 @@ function initPortrait(){
   const dpr=Math.min(window.devicePixelRatio||1,1.5);
   const mosaic=document.createElement('canvas');
   const mosaicCtx=mosaic.getContext('2d');
+  const scattered=document.createElement('canvas');
+  const scatteredCtx=scattered.getContext('2d');
   const floatLayer=document.createElement('div');
   floatLayer.className='hero__pixels';
   floatLayer.setAttribute('aria-hidden','true');
   canvas.parentElement.append(floatLayer);
-  let width=0,height=0,portrait={x:0,y:0,w:0,h:0},targetX=0,targetY=0,offsetX=0,offsetY=0,frame=0,revealLayers=[],revealStart=0;
+  let width=0,height=0,portrait={x:0,y:0,w:0,h:0},targetX=0,targetY=0,offsetX=0,offsetY=0,frame=0,tiles=[],formProgress=0,targetProgress=0;
   const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   function makeFloaters(){
@@ -276,7 +300,7 @@ function initPortrait(){
     targetX=targetY=offsetX=offsetY=0;
     if(frame)cancelAnimationFrame(frame);
     frame=0;
-    revealLayers=[];
+    tiles=[];
     floatLayer.replaceChildren();
     return;
    }
@@ -288,21 +312,17 @@ function initPortrait(){
    const iw=image.width*scale,ih=image.height*scale,ix=(width-iw)/2,iy=(height-ih)/2+height*.015;
    portrait={x:ix,y:iy,w:iw,h:ih};
    mosaic.width=canvas.width;mosaic.height=canvas.height;
+   scattered.width=canvas.width;scattered.height=canvas.height;
    mosaicCtx.setTransform(dpr,0,0,dpr,0,0);
+   scatteredCtx.setTransform(dpr,0,0,dpr,0,0);
    mosaicCtx.clearRect(0,0,width,height);
+   scatteredCtx.clearRect(0,0,width,height);
    const sample=document.createElement('canvas'),sampleCtx=sample.getContext('2d',{willReadFrequently:true});
    sample.width=Math.max(1,Math.ceil(iw*dpr));sample.height=Math.max(1,Math.ceil(ih*dpr));
    sampleCtx.drawImage(image,0,0,sample.width,sample.height);
    const pixels=sampleCtx.getImageData(0,0,sample.width,sample.height).data;
-   const revealContexts=[];
-   if(!hasRevealed&&!reduced){
-    revealLayers=Array.from({length:8},()=>{
-     const layer=document.createElement('canvas');
-     layer.width=sample.width;layer.height=sample.height;
-     revealContexts.push(layer.getContext('2d'));
-     return layer;
-    });
-   }else revealLayers=[];
+   tiles=[];
+   scatteredCtx.globalAlpha=.78;
    let step=5.2;
    const estimated=(iw/step)*(ih/step);
    if(estimated>10500)step*=Math.sqrt(estimated/10500);
@@ -318,68 +338,70 @@ function initPortrait(){
      const size=step*(.76+((index*17)%9)/45);
      const gray=Math.round(shade);
      const color=`rgba(${gray},${Math.min(255,Math.round(gray*1.015))},${Math.min(255,Math.round(gray*1.035))},${opacity})`;
+     const x=ix+px/dpr,y=iy+py/dpr;
+     const angle=Math.atan2(y+size/2-(iy+ih/2),x+size/2-(ix+iw/2))+(Math.random()-.5)*.72;
+     const distance=32+Math.random()*104;
+     const scatterX=Math.cos(angle)*distance,scatterY=Math.sin(angle)*distance;
+     tiles.push({x,y,size,color,scatterX,scatterY});
      mosaicCtx.fillStyle=color;
-     mosaicCtx.fillRect(ix+px/dpr,iy+py/dpr,size,size);
-     if(revealContexts.length){
-      const layer=revealContexts[Math.floor(Math.random()*revealContexts.length)];
-      layer.fillStyle=color;
-      layer.fillRect(px,py,size*dpr,size*dpr);
-     }
+     mosaicCtx.fillRect(x,y,size,size);
+     scatteredCtx.fillStyle=color;
+     scatteredCtx.fillRect(x+scatterX,y+scatterY,size,size);
     }
    }
+   scatteredCtx.globalAlpha=1;
    makeFloaters();
+   formProgress=targetProgress=reduced?1:0;
    targetX=targetY=offsetX=offsetY=0;
    if(frame)cancelAnimationFrame(frame);
    frame=0;
-   if(revealLayers.length){
-    revealStart=performance.now();
-    frame=requestAnimationFrame(paint);
-   }else{
-    if(reduced)hasRevealed=true;
-    paint();
-   }
+   paint();
   }
 
-  function paint(now=performance.now()){
+  function paint(){
    if(!width||!height)return;
-   ctx.clearRect(0,0,width,height);
-   if(revealLayers.length){
-    const elapsed=now-revealStart;
-    revealLayers.forEach((layer,index)=>{
-     const progress=Math.max(0,Math.min(1,(elapsed-index*75)/420));
-     if(!progress)return;
-     ctx.globalAlpha=1-Math.pow(1-progress,3);
-     ctx.drawImage(layer,portrait.x+offsetX,portrait.y+offsetY,portrait.w,portrait.h);
-    });
-    ctx.globalAlpha=1;
-    if(elapsed<420+75*(revealLayers.length-1))frame=requestAnimationFrame(paint);
-    else{
-     revealLayers=[];
-     hasRevealed=true;
-     ctx.clearRect(0,0,width,height);
-     ctx.drawImage(mosaic,offsetX,offsetY,width,height);
-    }
-   }else ctx.drawImage(mosaic,offsetX,offsetY,width,height);
+   const difference=targetProgress-formProgress;
+   formProgress+=difference*.075;
+   if(Math.abs(difference)<.012)formProgress=targetProgress;
+   const progress=formProgress*formProgress*(3-2*formProgress);
    const dx=targetX-offsetX,dy=targetY-offsetY;
    offsetX+=dx*.14;offsetY+=dy*.14;
-   if(Math.abs(dx)+Math.abs(dy)>.08)frame=requestAnimationFrame(paint);
-   else if(!revealLayers.length)frame=0;
+   ctx.clearRect(0,0,width,height);
+   if(formProgress===targetProgress){
+    ctx.drawImage(formProgress?mosaic:scattered,offsetX,offsetY,width,height);
+   }else{
+    ctx.globalAlpha=.78+.22*progress;
+    tiles.forEach(tile=>{
+     ctx.fillStyle=tile.color;
+     ctx.fillRect(tile.x+tile.scatterX*(1-progress)+offsetX,tile.y+tile.scatterY*(1-progress)+offsetY,tile.size,tile.size);
+    });
+    ctx.globalAlpha=1;
+   }
+   if(Math.abs(targetProgress-formProgress)>.012||Math.abs(dx)+Math.abs(dy)>.08)frame=requestAnimationFrame(paint);
+   else frame=0;
   }
   function move(e){
    const r=canvas.getBoundingClientRect();
-   const x=(e.clientX-r.left)/r.width-.5,y=(e.clientY-r.top)/r.height-.5;
+   const localX=(e.clientX-r.left)/r.width*width,localY=(e.clientY-r.top)/r.height*height;
+   const x=localX/width-.5,y=localY/height-.5;
+   const overPortrait=localX>=portrait.x&&localX<=portrait.x+portrait.w&&localY>=portrait.y&&localY<=portrait.y+portrait.h;
+   targetProgress=reduced||overPortrait?1:0;
    targetX=reduced?0:-x*7;
    targetY=reduced?0:-y*5;
    if(!frame)frame=requestAnimationFrame(paint);
   }
   function leave(){
+   targetProgress=reduced?1:0;
    targetX=0;targetY=0;
    if(!frame)frame=requestAnimationFrame(paint);
   }
   try{
    resize();
    canvas.addEventListener('pointermove',move,{passive:true});
+   canvas.addEventListener('pointerdown',move,{passive:true});
    canvas.addEventListener('pointerleave',leave,{passive:true});
+   canvas.addEventListener('pointerup',e=>{if(e.pointerType==='touch')leave()},{passive:true});
+   canvas.addEventListener('pointercancel',leave,{passive:true});
    let resizeTimer;
    addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(resize,120)},{passive:true});
   }catch(error){
@@ -392,3 +414,4 @@ function initPortrait(){
 initCursor();
 initPortrait();
 route();
+syncNavWithScroll();
